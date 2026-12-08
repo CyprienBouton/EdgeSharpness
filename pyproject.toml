@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edge-sharpness"
+version = "0.1.0"
+description = "Interactive myocardium/blood edge sharpness (20-80% sigmoid rise distance) on short-axis NIfTI images"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "matplotlib>=3.7",
+  "nibabel>=5.0",
+]
+
+[project.scripts]
+edge-sharpness = "edge_sharpness:main"
+edge-sharpness-boxplot = "edge_sharpness:boxplot_main"
+
+[tool.setuptools]
+py-modules = ["edge_sharpness"]
