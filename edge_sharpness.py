@@ -662,7 +662,13 @@ def sample_profile(sl: np.ndarray, coords, spacing, step_px: float):
     return t * length_mm, sig
 
 
-def analyse_segment(res: SegmentResult, mono_tol: float, min_r2: float, min_points: int):
+def analyse_segment(res: SegmentResult, mono_tol: float, min_r2: float, min_points: int,
+                    keep_all: bool = False):
+    """Fit the sigmoid and apply the inclusion criteria.
+
+    keep_all: the criteria are still evaluated (and reported in `reason`), but the segment is
+    kept as long as the sigmoid fit itself succeeds.
+    """
     x, s = res.x_mm, res.signal
     if len(x) < min_points:
         res.reason = f"too few points ({len(x)} < {min_points})"
@@ -673,21 +679,24 @@ def analyse_segment(res: SegmentResult, mono_tol: float, min_r2: float, min_poin
         return res
     k = max(1, len(s) // 5)
     start, end = float(s[:k].mean()), float(s[-k:].mean())
-    if end - start < 0.5 * rng:
-        res.reason = "signal does not increase from myocardium to blood"
-        return res
     # Largest drop below the running maximum, relative to the dynamic range.
     res.max_drop = float(np.max(np.maximum.accumulate(s) - s) / rng)
-    if res.max_drop > mono_tol:
-        res.reason = f"not monotonic (drop {res.max_drop:.0%} > {mono_tol:.0%})"
+    failed = ""
+    if end - start < 0.5 * rng:
+        failed = "signal does not increase from myocardium to blood"
+    elif res.max_drop > mono_tol:
+        failed = f"not monotonic (drop {res.max_drop:.0%} > {mono_tol:.0%})"
+    if failed and not keep_all:
+        res.reason = failed
         return res
 
     length = float(x[-1])
     half = start + 0.5 * (end - start)
-    x0_guess = float(x[np.argmax(s >= half)])
+    x0_guess = float(x[np.argmax(s >= half)]) if end > start else length / 2
     p0 = [start, max(end - start, 1e-6), x0_guess, max(length / 10, 1e-3)]
     lower = [s.min() - rng, 1e-9, -length, 1e-4]
     upper = [s.max() + rng, 3 * rng, 2 * length, 2 * length]
+    p0 = list(np.clip(p0, np.array(lower) + 1e-12, np.array(upper) - 1e-12))
     try:
         popt, _ = curve_fit(sigmoid, x, s, p0=p0, bounds=(lower, upper), maxfev=20000)
     except (RuntimeError, ValueError) as exc:
@@ -701,14 +710,15 @@ def analyse_segment(res: SegmentResult, mono_tol: float, min_r2: float, min_poin
     x20, x80 = x0 - w * LN4, x0 + w * LN4
     res.extra = {"x20_mm": float(x20), "x80_mm": float(x80)}
     res.d2080_mm = float(x80 - x20)
-    if not (res.r2 >= min_r2):
-        res.reason = f"poor fit (R2 {res.r2:.2f} < {min_r2:.2f})"
-        return res
-    if x20 < x[0] or x80 > x[-1]:
-        res.reason = "20-80% edge not fully inside the segment (draw a longer line)"
+    if not failed and not (res.r2 >= min_r2):
+        failed = f"poor fit (R2 {res.r2:.2f} < {min_r2:.2f})"
+    if not failed and (x20 < x[0] or x80 > x[-1]):
+        failed = "20-80% edge not fully inside the segment (draw a longer line)"
+    if failed and not keep_all:
+        res.reason = failed
         return res
     res.valid = True
-    res.reason = "ok"
+    res.reason = f"kept (would be rejected: {failed})" if failed else "ok"
     return res
 
 
@@ -826,7 +836,8 @@ def analyse_image(vol: Volume, slices: dict, outdir: Path, args, arcs: dict | No
         for k, coords in enumerate(slices[z]):
             x, s = sample_profile(vol.data[z], coords, vol.spacing, args.step)
             res = analyse_segment(SegmentResult(z, k, coords, x, s),
-                                  args.mono_tol, args.min_r2, args.min_points)
+                                  args.mono_tol, args.min_r2, args.min_points,
+                                  getattr(args, "keep_all", False))
             tag = "ok" if res.valid else "rejected"
             plot_segment(res, vol, seg_dir / f"slice{z + 1:03d}_seg{k + 1:02d}_{tag}.png")
             slice_results.append(res)
@@ -1084,6 +1095,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="max allowed drop below the running maximum, as a fraction of max-min")
     ap.add_argument("--min-r2", type=float, default=0.9, help="minimum R2 of the sigmoid fit")
     ap.add_argument("--min-points", type=int, default=5, help="minimum samples along a line")
+    ap.add_argument("--keep-all", action="store_true",
+                    help="reject no segment: keep every segment whose sigmoid fit succeeds; the "
+                         "criteria (--mono-tol, --min-r2, edge inside the line) are only reported")
     ap.add_argument("--raw-orientation", action="store_true",
                     help="display images without the default rotation 180 deg + left-right flip")
     ap.add_argument("--reuse-points", action="store_true",

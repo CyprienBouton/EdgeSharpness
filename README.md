@@ -85,6 +85,7 @@ the fit. Avoid papillary muscles and trabeculations.
 | `--min-points` | 5 | minimum number of samples along a line |
 | `--raw-orientation` | off | display images without the 180° rotation + left-right flip |
 | `--reuse-points` | off | reuse saved clicks (see above) |
+| `--keep-all` | off | reject no segment: every segment whose sigmoid fit succeeds is kept and averaged; the rejection rules below are still checked and written in the `reason` column (`kept (would be rejected: ...)`) |
 
 ### Rejection rules
 
